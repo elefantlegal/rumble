@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Repo-level instructions for humans and AI coding agents working on Elefant Rumble (`elegantelefant/rumble`; the laptop checkout is named `ivory`). The owner's global `~/.claude/CLAUDE.md` applies everywhere; this file holds only what you learn by working here. The process in full: `docs/agents/working-with-the-fleet.md`.
+Repo-level instructions for humans and AI coding agents working on Elefant Rumble (`elefantlegal/rumble`; the laptop checkout is named `ivory`). The owner's global `~/.claude/CLAUDE.md` applies everywhere; this file holds only what you learn by working here. The process in full: `docs/agents/working-with-the-fleet.md`.
 
 ## What this is
 
