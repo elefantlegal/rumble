@@ -17,6 +17,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }))
 beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers()
+  vi.setSystemTime(new Date("2026-12-27T10:00:00Z"))
   vi.mocked(invoke).mockResolvedValue(undefined)
   backendMode.value = null
 })
@@ -32,7 +33,6 @@ const mockAddToast = vi.fn()
 function mountSettings() {
   return mount(SettingsView, {
     global: {
-      stubs: { "router-link": true },
       provide: {
         [TOAST_KEY as symbol]: { addToast: mockAddToast },
       },
@@ -407,6 +407,7 @@ describe("SettingsView", () => {
       expect(mockAddToast).not.toHaveBeenCalledWith(expect.anything(), "error")
       expect(savedPayload()).toEqual({
         localConfig: { host: "http://127.0.0.1", port: "11434", model: "" },
+        relay: { mode: "off", url: "" },
       })
     })
 
@@ -480,7 +481,7 @@ describe("SettingsView", () => {
       expect(wrapper.find("input").attributes("readonly")).toBeDefined()
       await submit(wrapper)
       const settings = savedPayload()
-      expect(Object.keys(settings).sort()).toEqual(["localConfig"])
+      expect(Object.keys(settings).sort()).toEqual(["localConfig", "relay"])
     })
 
     it("saves the loaded local runtime config", async () => {
@@ -911,4 +912,64 @@ it("leaves an unchosen model blank and lets a saved model be cleared", async () 
     settings: expect.objectContaining({ localConfig: expect.objectContaining({ model: "" }) }),
   })
   restored.unmount()
+})
+
+describe("SettingsView Relay selector", () => {
+  async function relayForm(saved?: Record<string, unknown>) {
+    vi.mocked(invoke).mockImplementation(async (cmd) => cmd === "load_settings" ? saved : null)
+    const wrapper = mountSettings()
+    await vi.advanceTimersByTimeAsync(0)
+    await wrapper.findAll("button").find((b) => b.text().includes("Templates"))!.trigger("click")
+    return wrapper
+  }
+
+  it("defaults Relay to off without making a network request", async () => {
+    const wrapper = await relayForm()
+    expect((wrapper.get('#relay-mode').element as HTMLSelectElement).value).toBe("off")
+    expect(wrapper.text()).toContain("Relay is off. No records are sent.")
+    expect(wrapper.find('#relay-url').exists()).toBe(false)
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.startsWith("relay_"))).toBe(false)
+  })
+
+  it("saves the Relay selector and URL while keeping its token out of settings", async () => {
+    const wrapper = await relayForm()
+    await wrapper.get('#relay-mode').setValue("relay")
+    expect(wrapper.text()).toContain("Only encrypted records are sent to your server.")
+    await wrapper.get('#relay-url').setValue("https://relay.example.test")
+    await wrapper.get('#relay-token').setValue("a".repeat(64))
+    await wrapper.find('form').trigger('submit')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(invoke).toHaveBeenCalledWith("store_relay_token", { url: "https://relay.example.test", token: "a".repeat(64) })
+    expect(invoke).toHaveBeenCalledWith("save_settings", { settings: {
+      localConfig: { host: "http://127.0.0.1", port: "11434", model: "" },
+      relay: { mode: "relay", url: "https://relay.example.test" },
+    } })
+    expect((wrapper.get('#relay-token').element as HTMLInputElement).value).toBe("")
+  })
+
+  it("loads the Relay selection and can turn it off", async () => {
+    const wrapper = await relayForm({ relay: { mode: "relay", url: "https://relay.example.test" } })
+    expect((wrapper.get('#relay-url').element as HTMLInputElement).value).toBe("https://relay.example.test")
+    await wrapper.get('#relay-mode').setValue('off')
+    await wrapper.find('form').trigger('submit')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(invoke).toHaveBeenCalledWith('save_settings', expect.objectContaining({
+      settings: expect.objectContaining({ relay: { mode: 'off', url: 'https://relay.example.test' } }),
+    }))
+    expect(invoke).not.toHaveBeenCalledWith('store_relay_token', expect.anything())
+  })
+
+  it("reports hardware sealing refusal without enabling Relay or claiming success", async () => {
+    const wrapper = await relayForm()
+    await wrapper.get('#relay-mode').setValue('relay')
+    await wrapper.get('#relay-url').setValue('https://relay.example.test')
+    await wrapper.get('#relay-token').setValue('a'.repeat(64))
+    vi.mocked(invoke).mockRejectedValue('Hardware-protected keys are required for Relay.')
+    await wrapper.find('form').trigger('submit')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mockAddToast).toHaveBeenCalledWith("Couldn't save settings: Hardware-protected keys are required for Relay.", 'error')
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'save_settings')).toBe(false)
+    expect(mockAddToast).not.toHaveBeenCalledWith(expect.anything(), 'success')
+    expect(wrapper.find('button[type="submit"]').attributes('disabled')).toBeUndefined()
+  })
 })

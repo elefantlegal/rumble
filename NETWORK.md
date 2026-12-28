@@ -101,3 +101,74 @@ network adapter is the equivalent.
 [#66]: https://github.com/elefantlegal/rumble/pull/66
 [plan]: agent_docs/2026-09-22-credible-delightful-local-first-plan.md
 [payload contract]: agent_docs/2026-09-22-premium-payload-contract.md
+
+## Self-hosted Rumble Relay
+
+Settings → Templates & workspace storage → Team Sync Relay selects **Off** (the
+initial state) or a self-hosted HTTPS origin. Save settings applies that selection;
+selecting a server does not upload local chats, jobs, templates or documents. The
+host exposes explicit `relay_push`, `relay_pull` and `relay_list` transport commands
+for encrypted records. There is no background sync scheduler in this change.
+Turning Relay off refuses all three commands before opening a connection. Relay
+selection is separate from the Ollama/BYOK processing mode.
+
+| Initiator | Trigger | Destination and payload | Off-switch |
+|---|---|---|---|
+| Rust `relay_client` through host `http_client()` | An explicit Relay push, pull or listing | The saved HTTPS origin; opaque age ciphertext, its SHA-256 id, bounded listing cursors, and a Bearer access token. No document names, document plaintext or encryption keys. | Set Relay to Off and save settings. |
+
+The same rustls/aws-lc-rs provider prefers `X25519MLKEM768`, retains classical ECDHE
+fallback, and honours `RUMBLE_TLS_DISABLE_PQ=1`. Hybrid negotiation depends on the
+server's TLS terminator; the Python storage service itself does not terminate TLS.
+Relay origins must be publicly routable HTTPS destinations. Private, loopback,
+link-local, cloud-metadata and other special-use IP addresses and local hostnames
+are refused. The host resolver checks all DNS answers for registered Relay hosts
+and passes only the checked addresses to the connection, retaining the origin's
+TLS hostname. An empty answer or any non-public answer fails closed, including on
+later resolutions; local sidecar and Ollama hosts retain their existing policy.
+There is no separate Relay TLS configuration or trust store. Host HTTP requests
+ignore system/environment proxies and now refuse redirects, preventing Relay
+ciphertext from following a redirect to another server. The manual updater uses
+its own plugin client and keeps its release-download behavior.
+
+### Run your own server
+
+The open-source server, container definition and API contract are in `relay/`.
+One deployment serves one team. Provision a distinct random 32-byte token (64
+lowercase hex characters) through your secret manager as `RUMBLE_RELAY_TOKEN`.
+Give that token to team members through your firm's secure credential channel;
+enter it in Settings with the HTTPS URL. Access tokens are separate from record
+encryption keys. Never put a token in a URL or a command-line argument.
+
+```sh
+docker build -t rumble-relay relay
+docker run --rm --name rumble-relay \
+  -p 127.0.0.1:8080:8080 \
+  -v rumble-relay-data:/data \
+  -e RUMBLE_RELAY_TOKEN rumble-relay
+```
+
+Run an HTTPS reverse proxy on the intended Relay origin, forwarding to that
+loopback port. Keep its request body limit at 8 MiB, disable access/body/header
+logging for the Relay routes, and apply your deployment's connection and rate
+limits. The container runs as uid/gid 10001, uses a persistent SQLite database at
+`/data/relay.db`, and needs no third-party Python packages. The server opens no
+outbound connections. Do not expose its plaintext port to the network.
+
+`PUT /v1/records/{digest}` stores an immutable age record; an identical retry is
+idempotent. `GET /v1/records/{digest}` retrieves it, and `GET /v1/records` lists at
+most 128 ids with an `after` cursor. The digest is SHA-256 of the exact ciphertext.
+Listing is lexicographic, not a change feed: start again from the beginning to
+find concurrent uploads whose ids sort before a cursor. All routes require the
+Bearer token. Caps are 8 MiB per record, 512 MiB of ciphertext and 4096 records per
+deployment; full stores return HTTP 507. No pruning or record deletion is
+performed. The HTTP server bounds active requests to 16 and socket inactivity to
+15 seconds. The service also enforces fixed 60-second request windows: 60 requests
+per socket peer IP (including failed authentication) and 600 authenticated requests
+per team across push, pull and listing. A limit returns HTTP 429 with
+`Retry-After: 60` before reading an upload or accessing storage. At most 4096 peer
+counters are retained per window; new peers are refused when that table is full.
+Counters are in memory and reset on process restart. Because one deployment is
+one team, its team budget is shared by all members. Forwarding headers are ignored:
+behind a reverse proxy, the proxy's peer IP shares the service's 60-request budget.
+Apply per-client limits at the trusted HTTPS proxy as well. See
+`relay/openapi.json` for statuses and request formats.

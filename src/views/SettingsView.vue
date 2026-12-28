@@ -10,6 +10,7 @@ import {
   CONFIDENTIALITY,
   loadBackendMode,
   MODE_TO_STATE,
+  RELAY_NOTICES,
   setBackendMode,
   STORAGE_NOTICES,
   type BackendMode,
@@ -332,6 +333,8 @@ async function removeSecret(id: string) {
 // The groups the host persists to settings.json. API keys are never among
 // them: those go to the OS keychain via addSecret/removeSecret.
 type SavedSettings = Record<string, unknown>;
+const relayConfig = reactive({ mode: "off", url: "" });
+const relayToken = ref("");
 
 function errorMessage(error: unknown): string {
   return typeof error === "string" ? error : String(error);
@@ -360,6 +363,9 @@ onMounted(async () => {
     if (isRecord(saved)) {
       mergeSaved(workspaceStorage, saved.workspace);
       mergeSaved(localConfig, saved.localConfig);
+      if (isRecord(saved.relay) && ["off", "relay"].includes(String(saved.relay.mode))) {
+        mergeSaved(relayConfig, saved.relay);
+      }
     }
   } catch (error) {
     toast.addToast(`Couldn't load saved settings: ${errorMessage(error)}`, "error");
@@ -372,10 +378,15 @@ async function saveSettings() {
   if (!isLoaded.value) return;
   isSaving.value = true;
   try {
+    if (relayConfig.mode === "relay" && relayToken.value) {
+      await invoke("store_relay_token", { url: relayConfig.url, token: relayToken.value });
+      relayToken.value = "";
+    }
     // templatesPath is persisted host-side only via pick_templates_folder.
     const aside = await invoke<string | null>("save_settings", {
       settings: {
         localConfig: { ...localConfig },
+        relay: { ...relayConfig },
       },
     });
     toast.addToast(
@@ -606,6 +617,28 @@ const selectedProviderDetails = computed(() =>
             Delete all local data
           </button>
         </div>
+        <section aria-labelledby="relay-heading" class="space-y-3">
+          <h3 id="relay-heading" class="text-base font-semibold text-[var(--primary-800)]">Team Sync Relay</h3>
+          <label for="relay-mode" class="block text-sm font-medium text-[var(--primary-700)]">Relay server</label>
+          <select id="relay-mode" v-model="relayConfig.mode" class="input" aria-describedby="relay-description">
+            <option value="off">Off</option>
+            <option value="relay">Self-hosted Rumble Relay</option>
+          </select>
+          <p id="relay-description" class="text-xs text-[var(--primary-500)]">
+            {{ relayConfig.mode === "off" ? RELAY_NOTICES.off : RELAY_NOTICES.enabled }}
+          </p>
+          <template v-if="relayConfig.mode === 'relay'">
+            <label for="relay-url" class="block text-sm font-medium text-[var(--primary-700)]">Relay HTTPS URL</label>
+            <input id="relay-url" v-model="relayConfig.url" class="input" type="url" required placeholder="https://relay.example.org" />
+            <label for="relay-token" class="block text-sm font-medium text-[var(--primary-700)]">Relay access token</label>
+            <input id="relay-token" v-model="relayToken" class="input" type="password" autocomplete="off" aria-describedby="relay-token-help" />
+            <p id="relay-token-help" class="text-xs text-[var(--primary-500)]">
+              Use the token from your server administrator. Leave blank to keep the token saved for this URL.
+              {{ RELAY_NOTICES.hardwareKeys }} Save settings to apply your selection.
+              Selecting a server does not upload your local chats or documents.
+            </p>
+          </template>
+        </section>
       </section>
 
       <div class="flex items-center justify-between gap-3">
