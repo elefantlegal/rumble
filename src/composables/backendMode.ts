@@ -53,6 +53,15 @@ export const STORAGE_NOTICES = {
     "Chats, messages and document review, draft and research jobs, including the document text, are kept in a database in the workspace path below. Jobs are deleted the next time Rumble starts after they turn 30 days old; chats stay until you delete all local data. Backups of this device copy the database too.",
 };
 
+// Self-hosted Relay privacy and device-key notices; SECURITY.md documents the
+// threat model, metadata visibility and Secure Enclave/TPM sealing scope.
+export const RELAY_NOTICES = {
+  off: "Relay is off. No records are sent.",
+  enabled:
+    "Only encrypted records are sent to your server. The server can see record sizes and transfer times.",
+  hardwareKeys: "Relay requires hardware-protected keys on this device.",
+};
+
 export const MODE_TO_STATE: Record<BackendMode, ConfidentialityState> = {
   ollama: "local",
   byok: "byok",

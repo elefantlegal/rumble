@@ -23,6 +23,7 @@ use zeroize::Zeroizing;
 
 mod docx_export;
 mod keywrap;
+mod relay_client;
 #[cfg_attr(not(test), allow(dead_code))]
 mod sync_crypto;
 
@@ -437,6 +438,9 @@ pub fn http_client() -> Client {
     Client::builder()
         .use_rustls_tls()
         .no_proxy()
+        .dns_resolver(std::sync::Arc::new(relay_client::RelayDns))
+        // Relay credentials and ciphertext must never follow a redirect to another origin.
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(REQUEST_TIMEOUTS.default)
         .build()
         .expect("failed to build HTTP client")
@@ -2579,8 +2583,48 @@ fn startup_local_config_env(settings: Result<Option<Settings>, String>) -> Vec<(
 #[tauri::command]
 fn save_settings(app: AppHandle, settings: Settings) -> Result<Option<String>, String> {
     local_config_env(Some(&settings))?;
+    if let Some(value) = settings.get("relay") {
+        let config: relay_client::Config = serde_json::from_value(value.clone())
+            .map_err(|_| "Invalid Relay settings.")?;
+        relay_client::validate_config(&config, &relay_directory(&app)?)?;
+    }
     save_settings_to(&settings_path(&app)?, settings)
         .map(|aside| aside.map(|p| p.display().to_string()))
+}
+
+// --- Encrypted Relay transport ---
+
+fn relay_directory(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().app_local_data_dir().map_err(|_| "Could not locate Relay credentials.".into())
+}
+
+fn configured_relay(app: &AppHandle) -> Result<relay_client::RelayClient, String> {
+    let settings = read_settings(&settings_path(app)?)?.unwrap_or_default();
+    let config = match settings.get("relay") {
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| "Invalid Relay settings.")?,
+        None => relay_client::Config::default(),
+    };
+    relay_client::RelayClient::new(config, &relay_directory(app)?)
+}
+
+#[tauri::command]
+fn store_relay_token(app: AppHandle, url: String, token: String) -> Result<(), String> {
+    relay_client::store_token(&relay_directory(&app)?, &url, token)
+}
+
+#[tauri::command]
+async fn relay_push(app: AppHandle, ciphertext: Vec<u8>) -> Result<String, String> {
+    configured_relay(&app)?.push(ciphertext).await
+}
+
+#[tauri::command]
+async fn relay_pull(app: AppHandle, digest: String) -> Result<Vec<u8>, String> {
+    configured_relay(&app)?.pull(&digest).await
+}
+
+#[tauri::command]
+async fn relay_list(app: AppHandle, after: Option<String>) -> Result<relay_client::Page, String> {
+    configured_relay(&app)?.list(after).await
 }
 
 // --- Templates folder ---
@@ -2854,6 +2898,10 @@ pub fn run() {
             pick_templates_folder,
             load_settings,
             save_settings,
+            store_relay_token,
+            relay_push,
+            relay_pull,
+            relay_list,
             list_templates,
             extract_template,
             open_logs_folder,

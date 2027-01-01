@@ -207,3 +207,66 @@ Report them privately to dpo@elefant.legal.
 [#53]: https://github.com/elefantlegal/rumble/issues/53
 [#55]: https://github.com/elefantlegal/rumble/issues/55
 [#57]: https://github.com/elefantlegal/rumble/issues/57
+
+## Rumble Relay encrypted record transport
+
+The self-hosted Relay stores opaque age records and their ciphertext SHA-256 ids.
+It has no record decryption keys. Host push requires an age-format prefix and an
+8 MiB cap; pull caps response allocation and checks the returned ciphertext
+against the requested id before returning any bytes to the caller. The server
+also checks ids on upload and download and never overwrites a stored id.
+These checks detect changed bytes; they do not establish who authored a record.
+A prefix is an accidental-plaintext guard, not cryptographic proof of encryption.
+
+The transport is for the existing `sync_crypto` encrypted, signed records. Callers
+must seal records before push and use the existing age authentication, signature,
+membership and matter/epoch checks, and enforce replay/chain state before releasing
+pulled content.
+Relay transport does not import a record, release plaintext, enroll devices or
+resolve concurrent edits. The server can omit records, withhold updates or replay
+old valid ciphertext; a ciphertext hash alone cannot detect those actions. A
+compromised server or access token does not supply the record encryption keys.
+End-to-end record encryption remains age X25519; PQ-preferred transport TLS does
+not make that record format post-quantum encrypted.
+
+Relay is initially off. Its URL and selector live in local `settings.json`, while
+its access token is stored separately in `relay-token.sealed` beside that file,
+using the device's Secure Enclave or TPM through `keywrap::seal(..., false)`.
+The token is bound to the canonical HTTPS origin. A changed origin requires a
+token saved for that origin. Every transfer reopens the sealed token; unreadable,
+missing or software-protected credentials fail closed before network access.
+`RUMBLE_ALLOW_SOFTWARE_KEYS=1` does not enable Relay. Tokens are never returned to
+the webview, saved in settings JSON or logged. They are credentials, not record
+encryption keys. Delete all local data leaves the sealed Relay token intact,
+just as it leaves other device credentials; turn Relay off to stop its use.
+
+Deploy a distinct instance and high-entropy access token for each team; the token
+permits reading and writing that instance's encrypted records. Rotation requires
+changing the server environment and saving the replacement token on each device.
+The operator observes client IPs, record sizes/counts, ciphertext ids and transfer
+timing. TLS terminates at the operator's reverse proxy, which also sees the access
+token; disable its access/body/header logs. Request logs are disabled in the Python
+service, and client errors omit server response bodies and credential-bearing
+URLs. Protect the persistent volume and backups: encrypted records are retained
+until the operator removes the deployment's storage, and server backups may keep
+older ciphertext. Quotas bound retained payloads; SQLite indexes and journals
+require additional disk space. Same-user malware, endpoint compromise, traffic
+analysis and server availability remain outside the zero-knowledge storage claim.
+
+Relay origins cannot target private, loopback, link-local, cloud-metadata or other
+special-use addresses. Local hostname forms are rejected when saving the origin.
+For DNS names, the shared host HTTP resolver validates the complete address set at
+connection resolution and returns that same checked set to the connector, keeping
+TLS hostname validation intact. A Relay hostname stays registered for public-only
+resolution for the rest of the host process, including later DNS changes. Other
+hostnames used by the local sidecar/Ollama retain their existing resolution policy.
+No separate TLS configuration, proxy or redirect path bypasses these checks.
+
+The service admits at most 60 requests per socket peer and 600 authenticated
+requests per team in each fixed 60-second window, across all record routes.
+Peer checks precede authentication; team checks precede body reads and storage.
+Counters are locked across request threads, capped at 4096 peer entries per window,
+and kept only in memory. HTTP 429 includes `Retry-After: 60`; restart resets the
+budgets. Forwarded IP headers are not trusted. A reverse proxy therefore shares
+one peer budget and must additionally enforce per-client limits at its own edge.
+These bounds reduce request load but do not guarantee service availability.

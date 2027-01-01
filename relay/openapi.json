@@ -1,0 +1,227 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Rumble Relay",
+    "version": "1.0.0",
+    "description": "One team per deployment. Immutable opaque age records addressed by SHA-256 of ciphertext. TLS termination required. Server has no decryption keys; authenticated clients must verify signatures, membership and replay state after pulling. Lists use lexicographic digest cursors; restart a listing to discover concurrent inserts before a cursor."
+  },
+  "security": [
+    {
+      "relayToken": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "relayToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "64 lowercase hex characters provisioned by the administrator; distinct from encryption keys."
+      }
+    }
+  },
+  "paths": {
+    "/v1/records": {
+      "get": {
+        "operationId": "listRecords",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 128,
+              "default": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded page of encrypted record ids",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "records",
+                    "next"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "records": {
+                      "type": "array",
+                      "maxItems": 128,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      }
+                    },
+                    "next": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed id, cursor, limit or request"
+          },
+          "401": {
+            "description": "Missing or invalid access token"
+          },
+          "503": {
+            "description": "Storage temporarily unavailable"
+          },
+          "429": {
+            "description": "Per-peer (60/minute) or per-team (600/minute) fixed-window request limit reached; retry after 60 seconds.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "enum": [
+                    60
+                  ]
+                },
+                "description": "Seconds to wait before retrying."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/records/{digest}": {
+      "parameters": [
+        {
+          "name": "digest",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "pullRecord",
+        "responses": {
+          "200": {
+            "description": "Exact ciphertext, integrity checked against digest",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary",
+                  "maxLength": 8388608
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed id, cursor, limit or request"
+          },
+          "401": {
+            "description": "Missing or invalid access token"
+          },
+          "404": {
+            "description": "Record not found"
+          },
+          "422": {
+            "description": "Not an age record or ciphertext digest mismatch"
+          },
+          "503": {
+            "description": "Storage temporarily unavailable"
+          },
+          "429": {
+            "description": "Per-peer (60/minute) or per-team (600/minute) fixed-window request limit reached; retry after 60 seconds.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "enum": [
+                    60
+                  ]
+                },
+                "description": "Seconds to wait before retrying."
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "pushRecord",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "maxLength": 8388608
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Encrypted record stored durably"
+          },
+          "204": {
+            "description": "Identical record already stored (idempotent)"
+          },
+          "400": {
+            "description": "Malformed id, cursor, limit or request"
+          },
+          "401": {
+            "description": "Missing or invalid access token"
+          },
+          "404": {
+            "description": "Record not found"
+          },
+          "411": {
+            "description": "Exactly one Content-Length is required; chunked uploads refused"
+          },
+          "413": {
+            "description": "Record exceeds 8 MiB"
+          },
+          "415": {
+            "description": "Content-Type must be application/octet-stream"
+          },
+          "422": {
+            "description": "Not an age record or ciphertext digest mismatch"
+          },
+          "507": {
+            "description": "512 MiB or 4096 record store cap reached"
+          },
+          "503": {
+            "description": "Storage temporarily unavailable"
+          },
+          "429": {
+            "description": "Per-peer (60/minute) or per-team (600/minute) fixed-window request limit reached; retry after 60 seconds.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "enum": [
+                    60
+                  ]
+                },
+                "description": "Seconds to wait before retrying."
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
